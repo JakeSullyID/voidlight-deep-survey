@@ -6,7 +6,8 @@
 //
 // Run it outside the grader with:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Inside the grader MAKEFUN_OUTPUT_DIR is unset and /output is used.
+// Inside the grader the driver SETS MAKEFUN_OUTPUT_DIR to the /output
+// mount, so /output is used either way.
 // Node 22 standard library only — no dependencies, no network.
 //
 // The output is deterministic: the same repository always writes the same
@@ -53,8 +54,12 @@ function countFiles(dir: string): number {
 }
 
 // Start from a clean output directory so a stale file can never leak in.
-rmSync(outputDir, { recursive: true, force: true });
+// Empty its CONTENTS, never the directory itself: on the grader /output is
+// a mount point and removing it fails with "Device or resource busy".
 mkdirSync(outputDir, { recursive: true });
+for (const entry of readdirSync(outputDir)) {
+  rmSync(join(outputDir, entry), { recursive: true, force: true });
+}
 
 const gameDir = join(repoRoot, 'game');
 const shotsDir = join(repoRoot, 'screenshots');
