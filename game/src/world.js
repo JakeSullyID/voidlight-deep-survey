@@ -1,119 +1,118 @@
-// VOIDLIGHT — Deep Survey
-// world.js — one job: build the sector.
-// Sites, home station, jump gate, stars and the storm front, all from the
-// fixed seed in config.js, so the map you learn is the map you fly.
+// RUSTFALL — the sector: ridge bands, rock fields, sites, dust devils.
+// One clear job: build KESTREL-4's surface from the fixed seed and answer
+// terrain questions (elevation, roughness, storm front) for the other files.
 
-// Hand-placed anchor positions with a seeded jitter: the map reads well in
-// every frame (no two sites on top of each other, no site under the HUD),
-// and the layout is identical on every load. The first eight are the
-// survey targets; the last four are utility and bonus finds.
-const VL_SITE_DEFS = [
-  { kind: 'barren', name: 'VESKAR', x: 150, y: 150, target: true },
-  { kind: 'ocean', name: 'THALASSA', x: 430, y: 105, target: true },
-  { kind: 'ruins', name: 'RUIN OF KETH', x: 665, y: 150, target: true },
-  { kind: 'artifact', name: 'ANCIENT BEACON', x: 765, y: 385, target: true },
-  { kind: 'ocean', name: 'AZURE DEEP', x: 300, y: 330, target: true },
-  { kind: 'barren', name: 'EMBER MOON', x: 135, y: 465, target: true },
-  { kind: 'ruins', name: 'THE HOLLOW', x: 520, y: 480, target: true },
-  { kind: 'anomaly', name: 'WHISPER ANOMALY', x: 705, y: 600, target: true },
-  { kind: 'station', name: 'ORPHEUS STATION', x: 240, y: 625, target: false },
-  { kind: 'gas', name: 'GOLIATH', x: 480, y: 645, target: false },
-  { kind: 'anomaly', name: 'PALE SIGNAL', x: 825, y: 245, target: false },
-  { kind: 'moon', name: 'DUST RING', x: 335, y: 565, target: false },
+// Hand-placed sites, small seeded jitter applied at build time.
+// 6 ridge survey targets, 3 ice sample sites, 1 lost probe, 1 anomaly, 1 base.
+const SITE_DEFS = [
+  { id: 'base',    name: 'HOME BASE',       kind: 'base',    x: 110,  y: 300, value: 0 },
+  { id: 'ridge1',  name: 'COPPER SPINE',    kind: 'ridge',   x: 330,  y: 140, value: 25 },
+  { id: 'ridge2',  name: 'EMBER MESA',      kind: 'ridge',   x: 520,  y: 420, value: 25 },
+  { id: 'ridge3',  name: 'VERMILION BUTTE', kind: 'ridge',   x: 700,  y: 150, value: 25 },
+  { id: 'ridge4',  name: 'OCHRE CREST',     kind: 'ridge',   x: 880,  y: 380, value: 25 },
+  { id: 'ridge5',  name: 'RUSTFALL RIDGE',  kind: 'ridge',   x: 1040, y: 170, value: 25 },
+  { id: 'ridge6',  name: 'SABLE TOR',       kind: 'ridge',   x: 1150, y: 430, value: 25 },
+  { id: 'ice1',    name: 'FROST HOLLOW',    kind: 'ice',     x: 430,  y: 250, value: 60 },
+  { id: 'ice2',    name: 'GLACIER CUT',     kind: 'ice',     x: 820,  y: 250, value: 60 },
+  { id: 'ice3',    name: 'PALE BASIN',      kind: 'ice',     x: 1010, y: 300, value: 60 },
+  { id: 'probe',   name: 'LOST PROBE K-7',  kind: 'probe',   x: 1180, y: 110, value: 0 },
+  { id: 'anomaly', name: 'WHISPER VENT',    kind: 'anomaly', x: 640,  y: 500, value: 100 },
 ];
 
-// Which site grants which artifact when surveyed.
-const VL_ARTIFACT_SITES = {
-  'ANCIENT BEACON': 'beacon',
-  'WHISPER ANOMALY': 'jumpCore',
-  'PALE SIGNAL': 'fuelScoop',
-};
+// Ridge bands: layered silhouettes that also drive slope drain.
+// Each band is a wavy horizontal line; elevation peaks on the band.
+const RIDGE_BANDS = [
+  { y0: 110, amp: 26, freq: 0.0042, phase: 0.7, width: 60, height: 1.0 },
+  { y0: 240, amp: 34, freq: 0.0031, phase: 2.1, width: 74, height: 0.8 },
+  { y0: 390, amp: 30, freq: 0.0037, phase: 4.4, width: 66, height: 0.9 },
+  { y0: 500, amp: 22, freq: 0.0050, phase: 1.2, width: 52, height: 0.7 },
+];
 
-function generateSector(seed) {
-  const rng = makeRng(seed);
-  const cfg = VL_CONFIG;
-
-  const sites = VL_SITE_DEFS.map((def, i) => {
-    const type = VL_SITE_TYPES[def.kind];
-    const radius =
-      def.kind === 'gas' ? 46 : def.kind === 'station' ? 26 : rngInt(rng, 19, 29);
-    // Pre-rolled terrain detail: craters, seas and ridges drawn from this,
-    // so each planet keeps the same face in every frame and every screenshot.
-    const detail = [];
-    const specks = def.kind === 'gas' ? 7 : rngInt(rng, 5, 9);
-    for (let s = 0; s < specks; s++) {
-      detail.push({
-        dx: rngRange(rng, -0.6, 0.6),
-        dy: rngRange(rng, -0.6, 0.6),
-        r: rngRange(rng, 0.08, 0.28),
-        shade: rng(),
-      });
-    }
+function buildWorld(rng) {
+  const sites = SITE_DEFS.map(function (d) {
     return {
-      id: i,
-      kind: def.kind,
-      name: def.name,
-      x: def.x + rngRange(rng, -8, 8),
-      y: def.y + rngRange(rng, -8, 8),
-      radius,
-      value: type.value,
-      target: def.target,
-      artifact: VL_ARTIFACT_SITES[def.name] || null,
-      revealed: false,
+      id: d.id, name: d.name, kind: d.kind, value: d.value,
+      x: d.x + (d.kind === 'base' ? 0 : jitter(rng, 14)),
+      y: d.y + (d.kind === 'base' ? 0 : jitter(rng, 12)),
+      revealed: d.kind === 'base',
       surveyed: false,
-      detail,
+      drilled: false,
+      drills: 0, // ice sites hold 2 veins; every other site holds 1
+      flash: 0, // discovery flash timer, drawn by render.js
     };
   });
 
-  // The starfield behind the map: 150 stars, seeded, twinkling on animTime.
-  const stars = [];
-  for (let i = 0; i < 150; i++) {
-    stars.push({
-      x: rngRange(rng, 0, cfg.mapWidth),
-      y: rngRange(rng, 0, cfg.mapHeight),
-      r: rngRange(rng, 0.5, 1.9),
-      tw: rngRange(rng, 0, Math.PI * 2),
-      warm: rng() < 0.25,
+  // Rock fields: collision circles, kept clear of sites and base.
+  const rocks = [];
+  let guard = 0;
+  while (rocks.length < CFG.ROCK_COUNT && guard++ < 800) {
+    const x = rngRange(rng, 40, CFG.MAP_W - 40);
+    const y = rngRange(rng, 40, CFG.MAP_H - 40);
+    let clear = true;
+    for (const s of sites) {
+      if (Math.hypot(x - s.x, y - s.y) < 78) { clear = false; break; }
+    }
+    if (clear) rocks.push({ x: x, y: y, r: rngRange(rng, 9, 19) });
+  }
+
+  // Dust devils: drifting hazards that push the rover and hurt its hull.
+  const devils = [];
+  // Kept well clear of every site (esp. the probe) so no drill spot is
+  // camped by a devil shoving the rover while it tries to work.
+  const devilStarts = [[340, 470], [560, 80], [1000, 480]];
+  for (let i = 0; i < CFG.DEVIL_COUNT; i++) {
+    const a = rngRange(rng, 0, Math.PI * 2);
+    devils.push({
+      x: devilStarts[i][0], y: devilStarts[i][1],
+      vx: Math.cos(a) * CFG.DEVIL_SPEED,
+      vy: Math.sin(a) * CFG.DEVIL_SPEED,
+      spin: rngRange(rng, 2, 4) * (rng() < 0.5 ? -1 : 1),
+      phase: rngRange(rng, 0, Math.PI * 2),
     });
   }
 
-  // A few soft nebula blobs for depth, seeded so they never move.
-  const nebulae = [];
-  for (let i = 0; i < 5; i++) {
-    nebulae.push({
-      x: rngRange(rng, 60, cfg.mapWidth - 60),
-      y: rngRange(rng, 60, cfg.mapHeight - 60),
-      r: rngRange(rng, 120, 220),
-      hue: rngPick(rng, ['46, 80, 160', '90, 50, 140', '30, 90, 110']),
-    });
+  return { sites: sites, rocks: rocks, devils: devils, rng: rng };
+}
+
+// Elevation at a map point, 0..~1. Peaks on ridge bands, dips in ice basins.
+function elevationAt(x, y) {
+  let e = 0;
+  for (const b of RIDGE_BANDS) {
+    const cy = b.y0 + Math.sin(x * b.freq + b.phase) * b.amp;
+    const d = (y - cy) / b.width;
+    e += b.height * Math.exp(-d * d);
   }
-
-  return {
-    sites,
-    stars,
-    nebulae,
-    home: { x: 70, y: 620, name: 'HOMESTEAD DOCK' },
-    gate: { x: 832, y: 58, name: 'JUMP GATE', active: false },
-  };
+  // Ice basins sit low.
+  e -= 0.25 * Math.exp(-(Math.pow(x - 430, 2) + Math.pow(y - 250, 2)) / 9000);
+  e -= 0.25 * Math.exp(-(Math.pow(x - 820, 2) + Math.pow(y - 250, 2)) / 9000);
+  e -= 0.25 * Math.exp(-(Math.pow(x - 1010, 2) + Math.pow(y - 300, 2)) / 9000);
+  return e;
 }
 
-// Where the storm front sits: it starts off the right edge and sweeps left
-// across the map as the countdown runs out. At 0 it has swallowed the sector.
-function stormFrontX(elapsedSeconds) {
-  const cfg = VL_CONFIG;
-  const progress = Math.min(1, Math.max(0, elapsedSeconds / cfg.stormSeconds));
-  return cfg.mapWidth * (1 - progress) + 40;
+// Rough ground: inside a rock field (near any rock) the rover works harder.
+function roughAt(world, x, y) {
+  for (const r of world.rocks) {
+    if (Math.hypot(x - r.x, y - r.y) < r.r + 46) return true;
+  }
+  return false;
 }
 
-function siteByName(world, name) {
-  return world.sites.find((s) => s.name === name);
+// Nearest site to a point, optionally filtered by kind.
+function nearestSite(world, x, y, kind) {
+  let best = null, bestD = Infinity;
+  for (const s of world.sites) {
+    if (kind && s.kind !== kind) continue;
+    const d = Math.hypot(x - s.x, y - s.y);
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return { site: best, dist: bestD };
 }
 
-// How far along the survey is: targets surveyed / targets total.
-function surveyProgress(world) {
-  const targets = world.sites.filter((s) => s.target);
-  return {
-    done: targets.filter((s) => s.surveyed).length,
-    total: targets.length,
-  };
+// Dust-storm front x at a given elapsed time (seconds). Sweeps right to left.
+function stormFrontX(elapsed) {
+  return CFG.STORM_START_X - (CFG.STORM_START_X / CFG.STORM_SECONDS) * elapsed;
 }
+
+// True when a map point is already inside the storm wall.
+function inStorm(x, elapsed) { return x > stormFrontX(elapsed); }
+

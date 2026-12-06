@@ -1,126 +1,93 @@
-// VOIDLIGHT — Deep Survey
-// config.js — one job: every tuning number the game runs on.
-// Change a number here and the whole game retunes; no other file holds magic numbers.
+// RUSTFALL — Ridge Expedition: every tuning number lives here.
+// One clear job: the game's balance, so a retune never touches logic.
+const CFG = {
+  // Canvas and layout
+  VIEW_W: 1280,
+  VIEW_H: 720,
+  MAP_W: 1280,
+  MAP_H: 560,
+  CONSOLE_Y: 560,
+  CONSOLE_H: 160,
 
-const VL_CONFIG = {
-  canvasWidth: 1280,
-  canvasHeight: 720,
-  mapWidth: 880, // the star map on the left; the HUD panel owns the rest
-  mapHeight: 720,
-  hudX: 880,
-  hudWidth: 400,
-  seed: 20261204, // one fixed seed: the same sector on every machine, every run
+  // World
+  SEED: 20261206,
+  STORM_SECONDS: 300,          // dust-storm front swallows the sector
+  STORM_START_X: 1700,         // front starts off-screen right, sweeps left
+  DEVIL_COUNT: 3,
+  ROCK_COUNT: 26,
 
-  fuelMax: 100,
-  thrustAccel: 150, // px per second squared
-  thrustFuelPerSec: 7, // fuel is the route decision: every burn costs
-  scanFuelCost: 2,
-  scanCooldownSec: 1.2,
-  scanRadius: 250, // how far one scan pulse reaches
-  scanPulseSpeed: 320,
-  surveyRange: 120, // must be this close to a site to survey it with a scan
+  // Rover
+  ROVER_RADIUS: 14,
+  ACCEL: 300,                  // px/s^2 forward thrust
+  REVERSE_ACCEL: 170,
+  MAX_SPEED: 155,
+  MAX_REVERSE: 62,
+  DRAG: 0.55,                  // per-second velocity damping
+  TURN_RATE: 2.6,              // rad/s at full speed, scaled by speed
+  DOCK_RADIUS: 74,             // distance to base that counts as docked
 
-  dragPerSec: 0.55, // velocity keeps exp(-drag * dt) of itself per second: real drift
-  maxSpeed: 280,
-  shipRadius: 13,
+  // Battery (0-100) — the route decision
+  BATTERY_MAX: 100,
+  BATTERY_BIG_MAX: 140,        // with Big Battery upgrade
+  DRAIN_DRIVE: 0.30,           // per second while moving
+  DRAIN_SLOPE_MAX: 0.34,       // extra per second climbing hard
+  DRAIN_ROUGH: 0.22,           // extra per second in rock fields
+  DRAIN_IDLE: 0.02,
+  DRAIN_SCAN: 2,               // flat cost per scan pulse
+  DRAIN_DRILL: 0.6,            // per second while drilling
+  SOLAR_TRICKLE: 0.08,         // per second in daylight, battery > 0
+  STORM_DRAIN_MULT: 2,         // battery drain doubles inside the storm
+  RECHARGE_RATE: 12,           // per second while docked at base
+  STRANDED_GRACE: 4,           // seconds at 0 battery, barely moving, undocked
 
-  stormSeconds: 300, // the solar storm sweeps the sector on this countdown
-  stormWarningSec: 60,
-  refuelRate: 26, // per second, docked at a station
-  scoopRate: 9, // per second, skimming a gas giant (slow, and the storm hurries)
-  scoopStormMultiplier: 2, // storm ticks this fast while scooping: the risk
+  // Hull (0-100) — new in v3, v2 had nothing like it
+  HULL_MAX: 100,
+  ROCK_HIT_BASE: 3,            // hull lost on a hard rock hit
+  ROCK_HIT_SPEED: 70,          // speed above this hurts on impact
+  ROCK_HIT_COOLDOWN: 1.5,      // seconds before the same rock can hurt again
+  DEVIL_HIT: 5,                // hull lost on dust-devil contact
+  DEVIL_HIT_COOLDOWN: 2.0,     // seconds between devil hits
+  REPAIR_RATE: 5,              // hull per second while docked
+  REPAIR_COST_PER_HULL: 0.5,   // credits per hull point repaired
 
-  surveyTargets: 8, // high-value sites to survey before the gate opens
-  siteCount: 12,
-  creditsPerSurvey: 120, // base; multiplied by the site's value tier
+  // Cargo and samples — the haul-back loop v2 lacked
+  CARGO_MAX: 6,
+  CARGO_TURBO_MAX: 7,          // with Turbo Drill upgrade
+  DRILL_TIME: 2.0,             // seconds to drill a sample
+  DRILL_TIME_TURBO: 1.0,
+  DRILL_RANGE: 54,             // must be this close to a site to drill
+  DRILL_MAX_SPEED: 10,         // must be near-still to drill
+  SAMPLE_VALUE_ICE: 60,
+  SAMPLE_VALUE_ROCK: 25,
+  SAMPLE_VALUE_ANOMALY: 100,
 
-  winFuelBonus: 2, // score: +2 per fuel left
-  winTimeBonus: 1, // score: +1 per second of storm left
-  discoveryScore: 100, // score: +100 per surveyed site
-};
+  // Scan — the pulse that answers
+  SCAN_RADIUS: 260,
+  SCAN_RADIUS_LONG: 380,       // with Long-Range Scanner upgrade
+  SCAN_SPEED: 540,             // px/s the pulse expands
+  SCAN_COOLDOWN: 1.2,          // seconds between pulses
+  SURVEY_CREDITS: 15,          // credits for surveying a site
 
-// Site kinds: palette + fiction + value tier. render.js draws from these;
-// world.js places them; scan.js prices them. One table, one truth.
-const VL_SITE_TYPES = {
-  barren: {
-    label: 'BARREN WORLD',
-    color: '#c65a3c',
-    dark: '#7a2f1d',
-    value: 1,
-    blurb: 'Crimson desert. Thin air, old craters, no water.',
-  },
-  ocean: {
-    label: 'OCEAN WORLD',
-    color: '#2fa8a0',
-    dark: '#14534e',
-    value: 2,
-    blurb: 'Teal seas under thin cloud. Life signs, faint but real.',
-  },
-  ruins: {
-    label: 'RUIN FIELD',
-    color: '#9a938a',
-    dark: '#55504a',
-    value: 2,
-    blurb: 'Ash-grey structures. Somebody built here once.',
-  },
-  artifact: {
-    label: 'ARTIFACT',
-    color: '#b06fd6',
-    dark: '#5d2f7d',
-    value: 4,
-    blurb: 'It hums. It is older than the sector.',
-  },
-  anomaly: {
-    label: 'ANOMALY',
-    color: '#7d6ff0',
-    dark: '#3d3480',
-    value: 3,
-    blurb: 'Readings refuse to sit still. Something is here.',
-  },
-  gas: {
-    label: 'GAS GIANT',
-    color: '#d8a35a',
-    dark: '#8a5f24',
-    value: 0,
-    blurb: 'Scoop fuel from the upper clouds. Slow. Risky.',
-  },
-  station: {
-    label: 'FUEL STATION',
-    color: '#e8b64c',
-    dark: '#8a6a1d',
-    value: 0,
-    blurb: 'Dock slow and refuel. The only safe harbour.',
-  },
-  moon: {
-    label: 'MOON',
-    color: '#b9c4cc',
-    dark: '#6a7680',
-    value: 1,
-    blurb: 'Dust, silence, and a view of everything.',
-  },
-};
+  // Missions — the 3 contracts
+  ICE_NEEDED: 4,               // ice samples to deposit for contract 2
+  RIDGE_TOTAL: 6,
 
-// Artifacts: what a discovery grants, and how it re-routes the plan.
-const VL_ARTIFACTS = {
-  beacon: {
-    name: 'ANCIENT BEACON',
-    effect: 'Reveals every site in the sector at once.',
-  },
-  jumpCore: {
-    name: 'JUMP CORE',
-    effect: 'Scan reach +120, engines run hotter (+60 top speed).',
-  },
-  fuelScoop: {
-    name: 'FUEL SCOOP',
-    effect: 'Gas-giant scooping runs twice as fast.',
-  },
-};
+  // Upgrades (keys 1-4 while docked at base)
+  UPGRADES: [
+    { key: '1', name: 'BIG BATTERY', desc: '+40 max battery', cost: 80 },
+    { key: '2', name: 'REINFORCED HULL', desc: 'damage halved', cost: 100 },
+    { key: '3', name: 'LONG-RANGE SCANNER', desc: '+120 scan radius', cost: 90 },
+    { key: '4', name: 'TURBO DRILL', desc: 'drill 2x faster, +1 cargo', cost: 70 },
+  ],
 
-// The words the game says about itself: title, objective, win and lose lines.
-const VL_TEXT = {
-  title: 'VOIDLIGHT',
-  subtitle: 'DEEP SURVEY',
-  objective: 'Survey 8 targets, then reach the JUMP GATE.',
-  launchHint: 'PRESS ENTER TO LAUNCH',
-  stormWarning: 'WARNING — storm front one minute out. Finish or run.',
+  // Score
+  SCORE_SURVEY: 100,           // per surveyed site
+  SCORE_BATTERY: 2,            // per battery point left at the win
+  SCORE_STORM_SECOND: 1,       // per second of storm left at the win
+  SCORE_DEPOSIT: 50,           // per deposited sample
+
+  // Dust devils
+  DEVIL_RADIUS: 30,
+  DEVIL_SPEED: 26,
+  DEVIL_PUSH: 60,              // px/s^2 shove on the rover
 };

@@ -1,47 +1,33 @@
-// VOIDLIGHT — Deep Survey
-// random.js — one job: seeded randomness.
-// Same seed, same sector, every time: the screenshot states are reproducible
-// because the world they show is generated, never rolled live.
-
+// RUSTFALL — seeded RNG. Same seed => the same sector every run.
+// One clear job: deterministic randomness for the world and the shots.
 function makeRng(seed) {
   let a = seed >>> 0;
   return function next() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-// Uniform float in [min, max).
-function rngRange(rng, min, max) {
-  return min + rng() * (max - min);
-}
+// Uniform float in [lo, hi).
+function rngRange(rng, lo, hi) { return lo + rng() * (hi - lo); }
 
-// True with probability p (0..1): a seeded coin flip.
-function rngChance(rng, p) {
-  return rng() < p;
-}
+// Uniform integer in [lo, hi] inclusive.
+function rngInt(rng, lo, hi) { return lo + Math.floor(rng() * (hi - lo + 1)); }
 
-// Whole number in [min, max], both ends included.
-function rngInt(rng, min, max) {
-  return Math.floor(rngRange(rng, min, max + 1));
-}
+// One element of an array.
+function rngPick(rng, arr) { return arr[Math.floor(rng() * arr.length)]; }
 
-// One element of an array, uniformly.
-function rngPick(rng, arr) {
-  return arr[Math.floor(rng() * arr.length)];
-}
-
-// A copy of an array shuffled in place (Fisher-Yates).
+// Fisher-Yates shuffle, returns a new array.
 function rngShuffle(rng, arr) {
   const out = arr.slice();
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
-    const tmp = out[i];
-    out[i] = out[j];
-    out[j] = tmp;
+    const t = out[i]; out[i] = out[j]; out[j] = t;
   }
   return out;
 }
+
+// Small deterministic jitter so hand-placed sites are never perfectly grid-aligned.
+function jitter(rng, amount) { return rngRange(rng, -amount, amount); }

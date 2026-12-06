@@ -1,368 +1,343 @@
-// VOIDLIGHT — Deep Survey
-// main.js — one job: the loop, the state machine, the input, and the
-// deterministic ?shot= states the screenshots are taken from.
-// Phases: title → flying → won / lost. A shot param freezes the game into a
-// fixed, seeded frame so every screenshot is a real, reproducible render.
+// RUSTFALL — Ridge Expedition: game loop, state machine, input, shots.
+// One clear job: own the game object, run it, and expose the debug hook.
 
-// ---------------------------------------------------------------- state
+// RUSTFALL — Ridge Expedition: a 2D rover surface-expedition game.
+// Drive the 6-wheel survey rover across rust-red KESTREL-4, map 6 ridge
+// sites, drill ice samples and haul them home, recover the lost probe —
+// and finish all 3 contracts before the 300 s dust storm takes the sector.
+// Battery is the route decision. Hull is your life. Samples pay only at base.
+
+// ASCII-safe canvas text: the headless font has no glyphs for the em dash,
+// middle dot, checkmark or ellipsis, so they render as mojibake. Draw the
+// plain-ASCII twin of every string instead (measureText matches fillText).
+// Written with \u escapes so the mapping survives any file encoding.
+(function () {
+  const TWIN = {};
+  TWIN['\u2014'] = '-'; TWIN['\u2013'] = '-'; TWIN['\u00B7'] = '|';
+  TWIN['\u2713'] = 'x'; TWIN['\u2026'] = '...';
+  TWIN['\u2019'] = "'"; TWIN['\u2018'] = "'";
+  const RE = new RegExp('[' + Object.keys(TWIN).join('') + ']', 'g');
+  const clean = function (s) {
+    return String(s).replace(RE, function (c) { return TWIN[c]; });
+  };
+  const proto = CanvasRenderingContext2D.prototype;
+  const fill = proto.fillText;
+  proto.fillText = function (text, x, y, maxWidth) {
+    return fill.call(this, clean(text), x, y, maxWidth);
+  };
+  const measure = proto.measureText;
+  proto.measureText = function (text) {
+    return measure.call(this, clean(text));
+  };
+})();
 
 function createGame() {
-  const world = generateSector(VL_CONFIG.seed);
-  return {
-    phase: 'title', // title | flying | won | lost
-    world,
-    ship: createShip(world.home.x, world.home.y),
-    scan: createScan(),
+  const rng = makeRng(CFG.SEED);
+  const world = buildWorld(rng);
+  const floorRng = makeRng(CFG.SEED + 7);
+  const patches = [];
+  for (let i = 0; i < 90; i++) {
+    patches.push({
+      x: floorRng() * CFG.MAP_W, y: 470 + floorRng() * (CFG.MAP_H - 470),
+      rx: 14 + floorRng() * 40, ry: 4 + floorRng() * 8,
+      light: floorRng() < 0.5,
+    });
+  }
+  const game = {
+    state: 'title',           // title | driving | won | lost
+    time: 0,
+    stormElapsed: 0,
+    world: world,
+    rover: createRover(world),
+    scan: createScanState(),
     log: createLog(),
-    input: { up: false, down: false, left: false, right: false },
-    waypoint: null,
-    selectedSite: null,
-    elapsed: 0,
-    animTime: 0,
-    credits: 0,
+    audio: createAudio(),
+    credits: 40,
     surveyedCount: 0,
-    surveyDone: false,
-    artifacts: { beacon: false, jumpCore: false, fuelScoop: false },
-    flash: 0,
-    shake: 0,
-    banner: null,
+    depositedIce: 0,
+    depositedCount: 0,
     score: 0,
+    missions: { ridge: false, ice: false, probe: false, allDone: false },
+    probeUplink: false,
+    particles: [],
+    banner: null,
+    shake: 0,
+    finalScore: 0,
     loseReason: '',
-    shotMode: false,
-    shot: 0,
-    _refuelLogged: false,
-    _alarmPlayed: false,
+    floorPatches: patches,
   };
+  logAdd(game, 'Expedition RUSTFALL launched — KESTREL-4 sector.', 'info');
+  logAdd(game, 'Contracts: survey 6 ridges, haul 4 ice, recover probe K-7.', 'info');
+  logAdd(game, 'Dust storm front arrives in 5:00. Drive safe.', 'info');
+  return game;
 }
 
 let game = createGame();
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const keys = {};
 
-// Final score: discoveries + survey credits + fuel left + time left.
-function computeScore(g) {
-  const timeLeft = Math.max(0, Math.ceil(VL_CONFIG.stormSeconds - g.elapsed));
-  return (
-    g.surveyedCount * VL_CONFIG.discoveryScore +
-    g.credits +
-    Math.ceil(g.ship.fuel) * VL_CONFIG.winFuelBonus +
-    timeLeft * VL_CONFIG.winTimeBonus
-  );
-}
-
-function endGame(g, won, loseReason) {
-  if (g.phase === 'won' || g.phase === 'lost') return;
-  g.phase = won ? 'won' : 'lost';
-  g.loseReason = loseReason || '';
-  g.score = computeScore(g);
-  g.waypoint = null;
-  AudioEngine.setThrust(false);
-  if (won) {
-    logAdd(g, 'JUMP GATE REACHED — survey delivered. Final score ' + g.score + '.', 'win', true);
-    AudioEngine.winJingle();
-  } else {
-    logAdd(g, loseReason, 'warn', true);
-    AudioEngine.loseJingle();
+// --- input: keyboard ---
+window.addEventListener('keydown', function (e) {
+  if (e.code === 'Space') e.preventDefault();
+  if (e.repeat) return;
+  keys[e.code] = true;
+  if (e.code === 'Enter' && game.state === 'title') startGame();
+  if (e.code === 'KeyR' && (game.state === 'won' || game.state === 'lost')) restartGame();
+  if (e.code === 'KeyM') {
+    game.audio.setMuted(!game.audio.muted);
+    logAdd(game, game.audio.muted ? 'Audio muted.' : 'Audio on.', 'info');
   }
-}
+  if (game.state !== 'driving') return;
+  if (e.code === 'Space') fireScan(game);
+  if (e.code === 'KeyE') tryDrill(game);
+  if (e.code === 'Digit1') logAdd(game, buyUpgrade(game, 0) || '', 'info');
+  if (e.code === 'Digit2') logAdd(game, buyUpgrade(game, 1) || '', 'info');
+  if (e.code === 'Digit3') logAdd(game, buyUpgrade(game, 2) || '', 'info');
+  if (e.code === 'Digit4') logAdd(game, buyUpgrade(game, 3) || '', 'info');
+});
+window.addEventListener('keyup', function (e) { keys[e.code] = false; });
+
+// --- input: mouse (click a site to inspect, empty ground = waypoint) ---
+canvas.addEventListener('click', function (e) {
+  if (game.state !== 'driving') return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (CFG.VIEW_W / rect.width);
+  const y = (e.clientY - rect.top) * (CFG.VIEW_H / rect.height);
+  if (y >= CFG.MAP_H) return;
+  const near = nearestSite(game.world, x, y);
+  if (near.site && near.dist < 34) {
+    const s = near.site;
+    if (!s.revealed) logAdd(game, 'Uncharted marker — scan to identify it.', 'info');
+    else logAdd(game, s.name + ' — ' + s.kind.toUpperCase() +
+      (s.surveyed ? ' (surveyed ✓)' : ' (unsurveyed)') +
+      (s.drilled ? ' (drilled)' : ''), 'info');
+    return;
+  }
+  game.rover.waypoint = { x: x, y: y };
+});
 
 function startGame() {
+  game.audio.init();
+  game.state = 'driving';
+  logAdd(game, 'Rover rolling — good hunting, surveyor.', 'info');
+}
+
+function restartGame() {
   game = createGame();
-  game.phase = 'flying';
-  game.shotMode = false;
-  logAdd(game, 'VOIDLIGHT launched from HOMESTEAD DOCK.', 'info');
-  logAdd(game, 'Survey ' + VL_CONFIG.surveyTargets + ' targets, then reach the JUMP GATE.', 'info');
-  logAdd(game, 'Solar storm arrives in T-' + fmtClock(VL_CONFIG.stormSeconds).slice(2) + '. Move.', 'warn');
-  AudioEngine.ensure();
+  window.__RUSTFALL__.game = game;
+  startGame();
 }
 
-// ---------------------------------------------------------------- update
-
-function update(g, dt) {
-  if (g.phase === 'title' || g.phase === 'won' || g.phase === 'lost') {
-    g.animTime += dt;
-    if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 1.6);
-    if (g.shake > 0) g.shake = Math.max(0, g.shake - dt * 22);
-    return;
-  }
-  g.elapsed += dt;
-  g.animTime += dt;
-  if (g.flash > 0) g.flash = Math.max(0, g.flash - dt * 1.6);
-  if (g.shake > 0) g.shake = Math.max(0, g.shake - dt * 22);
-  if (g.banner) {
-    g.banner.ttl -= dt;
-    if (g.banner.ttl <= 0) g.banner = null;
-  }
-
-  // The storm arrives: the run is over.
-  if (g.elapsed >= VL_CONFIG.stormSeconds) {
-    endGame(g, false, 'THE STORM ARRIVED — the sector is gone.');
-    return;
-  }
-  // One alarm as the last minute starts.
-  if (
-    VL_CONFIG.stormSeconds - g.elapsed <= VL_CONFIG.stormWarningSec &&
-    !g._alarmPlayed
-  ) {
-    g._alarmPlayed = true;
-    AudioEngine.alarm();
-    logAdd(g, 'WARNING — storm front one minute out. Finish or run.', 'warn', true);
-  }
-
-  updateShip(g, dt);
-  updateScan(g, dt);
-}
-
-// ---------------------------------------------------------------- shots
-//
-// ?shot=1..4 loads a deterministic state, frozen in time, so the four
-// screenshots are real renders of the game's own code and reproducible:
-// the same seed, the same numbers, the same frame, on any machine.
-
-function baseShotWorld() {
-  const g = createGame();
-  g.shotMode = true;
-  g.animTime = 0; // frozen: twinkles, pulses and flames never move between runs
-  return g;
-}
-
-function applyShot(n) {
-  const g = baseShotWorld();
-  g.shot = n;
-
-  if (n === 1) {
-    // 1-start.jpg — the cover: title over the full star map, ship at home,
-    // HUD with fuel, credits and log all visible.
-    g.phase = 'title';
-    g.animTime = 1.6;
-    g.elapsed = 0;
-    g.ship.fuel = VL_CONFIG.fuelMax;
-    g.ship.angle = -Math.PI / 2;
-    logAdd(g, 'VOIDLIGHT launched from HOMESTEAD DOCK.', 'info');
-    logAdd(g, 'Survey 8 targets, then reach the JUMP GATE.', 'info');
-    logAdd(g, 'Solar storm arrives in T-05:00. Move.', 'warn');
-  } else if (n === 2) {
-    // 2-play.jpg — mid-flight: thrusting toward THALASSA, scan pulse
-    // expanding, fuel dropping, log with discoveries already in it.
-    g.phase = 'flying';
-    g.animTime = 3.2;
-    g.elapsed = 96;
-    const th = siteByName(g.world, 'THALASSA');
-    th.revealed = true;
-    const veskar = siteByName(g.world, 'VESKAR');
-    veskar.revealed = true;
-    veskar.surveyed = true;
-    const azure = siteByName(g.world, 'AZURE DEEP');
-    azure.revealed = true;
-    azure.surveyed = true;
-    g.surveyedCount = 2;
-    g.credits = 360;
-    g.ship.x = 330;
-    g.ship.y = 200;
-    g.ship.vx = 120;
-    g.ship.vy = -60;
-    g.ship.angle = Math.atan2(-60, 120);
-    g.ship.fuel = 62;
-    g.ship.thrusting = true;
-    g.waypoint = { x: th.x, y: th.y };
-    g.selectedSite = th;
-    for (let i = 0; i < 14; i++) {
-      g.ship.particles.push({
-        x: 330 - i * 7,
-        y: 200 + i * 3.5,
-        vx: -90,
-        vy: 45,
-        life: 0.45 - i * 0.02,
-        maxLife: 0.45,
-        size: 2.5,
-      });
-    }
-    g.scan.active = true;
-    g.scan.x = g.ship.x;
-    g.scan.y = g.ship.y;
-    g.scan.radius = 150;
-    g.scan.cooldown = 0.4;
-    logAdd(g, 'VOIDLIGHT launched from HOMESTEAD DOCK.', 'info');
-    logAdd(g, 'DISCOVERY — VESKAR (BARREN WORLD)  +120 cr', 'discovery', false);
-    logAdd(g, 'DISCOVERY — AZURE DEEP (OCEAN WORLD)  +240 cr', 'discovery', false);
-    logAdd(g, 'SCAN — THALASSA: OCEAN WORLD  [SURVEY TARGET]', 'scan');
-  } else if (n === 3) {
-    // 3-discovery.jpg — the moment of a discovery: the artifact revealed,
-    // fanfare flash, banner, highlighted log entry.
-    g.phase = 'flying';
-    g.animTime = 6.5;
-    g.elapsed = 161;
-    const beacon = siteByName(g.world, 'ANCIENT BEACON');
-    beacon.revealed = true;
-    beacon.surveyed = true;
-    for (const s of g.world.sites) s.revealed = true;
-    const veskar = siteByName(g.world, 'VESKAR');
-    veskar.surveyed = true;
-    const th = siteByName(g.world, 'THALASSA');
-    th.surveyed = true;
-    const hollow = siteByName(g.world, 'THE HOLLOW');
-    hollow.surveyed = true;
-    g.surveyedCount = 4;
-    g.credits = 960;
-    g.artifacts.beacon = true;
-    g.ship.x = beacon.x - 62;
-    g.ship.y = beacon.y + 48;
-    g.ship.vx = 0;
-    g.ship.vy = 0;
-    g.ship.angle = Math.atan2(beacon.y - g.ship.y, beacon.x - g.ship.x);
-    g.ship.fuel = 71;
-    g.selectedSite = beacon;
-    g.flash = 0.55;
-    g.banner = {
-      lines: ['ARTIFACT DISCOVERED', 'ANCIENT BEACON — all sites revealed'],
-      accent: '#b06fd6',
-      ttl: 999,
-    };
-    logAdd(g, 'DISCOVERY — VESKAR (BARREN WORLD)  +120 cr', 'discovery', false);
-    logAdd(g, 'DISCOVERY — THALASSA (OCEAN WORLD)  +240 cr', 'discovery', false);
-    logAdd(g, 'DISCOVERY — THE HOLLOW (RUIN FIELD)  +240 cr', 'discovery', false);
-    logAdd(g, 'DISCOVERY — ANCIENT BEACON (ARTIFACT)  +480 cr', 'discovery', true);
-    logAdd(g, 'ARTIFACT — ANCIENT BEACON: Reveals every site in the sector at once.', 'discovery', true);
-    logAdd(g, 'The Beacon lights the whole sector — every site revealed.', 'info');
-  } else if (n === 4) {
-    // 4-end.jpg — the end screen: survey complete, gate reached, final score
-    // and the discovery summary.
-    g.phase = 'won';
-    g.animTime = 9.0;
-    g.elapsed = 231;
-    for (const s of g.world.sites) {
-      s.revealed = true;
-      if (s.target) s.surveyed = true;
-    }
-    g.surveyedCount = 8;
-    g.credits = 2040;
-    g.surveyDone = true;
-    g.world.gate.active = true;
-    g.artifacts.beacon = true;
-    g.artifacts.jumpCore = true;
-    g.ship.x = g.world.gate.x - 6;
-    g.ship.y = g.world.gate.y + 8;
-    g.ship.vx = 0;
-    g.ship.vy = 0;
-    g.ship.angle = -Math.PI / 4;
-    g.ship.fuel = 41;
-    g.score = computeScore(g);
-    logAdd(g, 'DISCOVERY — ANCIENT BEACON (ARTIFACT)  +480 cr', 'discovery', false);
-    logAdd(g, 'DISCOVERY — WHISPER ANOMALY (ANOMALY)  +360 cr', 'discovery', false);
-    logAdd(g, 'SURVEY COMPLETE — 8 targets mapped. REACH THE JUMP GATE.', 'win', true);
-    logAdd(g, 'JUMP GATE REACHED — survey delivered. Final score ' + g.score + '.', 'win', true);
-  }
-  return g;
-}
-
-// ---------------------------------------------------------------- input
-
-function keyName(e) {
-  const k = e.key;
-  if (k === 'ArrowUp' || k === 'w' || k === 'W') return 'up';
-  if (k === 'ArrowDown' || k === 's' || k === 'S') return 'down';
-  if (k === 'ArrowLeft' || k === 'a' || k === 'A') return 'left';
-  if (k === 'ArrowRight' || k === 'd' || k === 'D') return 'right';
-  return null;
-}
-
-function canvasPos(canvas, e) {
-  const rect = canvas.getBoundingClientRect();
-  const scaleX = canvas.width / rect.width;
-  const scaleY = canvas.height / rect.height;
+function readInput() {
   return {
-    x: (e.clientX - rect.left) * scaleX,
-    y: (e.clientY - rect.top) * scaleY,
+    fwd: !!(keys['KeyW'] || keys['ArrowUp']),
+    back: !!(keys['KeyS'] || keys['ArrowDown']),
+    left: !!(keys['KeyA'] || keys['ArrowLeft']),
+    right: !!(keys['KeyD'] || keys['ArrowRight']),
   };
 }
 
-function wireInput(canvas) {
-  window.addEventListener('keydown', (e) => {
-    const dir = keyName(e);
-    if (dir) {
-      game.input[dir] = true;
-      e.preventDefault();
-      AudioEngine.ensure();
-      return;
-    }
-    if (e.key === ' ') {
-      e.preventDefault();
-      AudioEngine.ensure();
-      if (game.phase === 'flying') startScan(game);
-      return;
-    }
-    if (e.key === 'Enter') {
-      AudioEngine.ensure();
-      if (game.phase === 'title') startGame();
-      return;
-    }
-    if (e.key === 'r' || e.key === 'R') {
-      if (game.phase === 'won' || game.phase === 'lost') startGame();
-      return;
-    }
-    if (e.key === 'm' || e.key === 'M') {
-      AudioEngine.ensure();
-      AudioEngine.toggleMute();
-    }
-  });
-  window.addEventListener('keyup', (e) => {
-    const dir = keyName(e);
-    if (dir) game.input[dir] = false;
-  });
-  canvas.addEventListener('click', (e) => {
-    AudioEngine.ensure();
-    if (game.phase === 'title') {
-      startGame();
-      return;
-    }
-    if (game.phase !== 'flying') return;
-    const p = canvasPos(canvas, e);
-    if (p.x > VL_CONFIG.mapWidth) return; // clicks on the HUD panel do nothing
-    // Clicking a site inspects it; clicking empty space sets a waypoint.
-    let clicked = null;
-    for (const site of game.world.sites) {
-      if (Math.hypot(p.x - site.x, p.y - site.y) < site.radius + 8) {
-        clicked = site;
-        break;
-      }
-    }
-    if (clicked) {
-      game.selectedSite = clicked;
-    } else {
-      game.selectedSite = null;
-      game.waypoint = { x: p.x, y: p.y };
-      AudioEngine.waypoint();
-    }
-  });
-}
-
-// ---------------------------------------------------------------- boot
-
-function boot() {
-  const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
-  wireInput(canvas);
-
-  const params = new URLSearchParams(window.location.search);
-  const shot = Number(params.get('shot') || 0);
-  if (shot >= 1 && shot <= 4) {
-    game = applyShot(shot);
-  } else {
-    logAdd(game, 'VOIDLIGHT launched from HOMESTEAD DOCK.', 'info');
-    logAdd(game, 'Survey 8 targets, then reach the JUMP GATE.', 'info');
-    logAdd(game, 'Solar storm arrives in T-05:00. Move.', 'warn');
-  }
-
-  // Debug hook for play-testing: window.__VOIDLIGHT__.game, .update, .drawGame.
-  window.__VOIDLIGHT__ = { get game() { return game; }, update, drawGame, applyShot, startGame };
-
-  let last = performance.now();
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-    last = now;
-    if (!game.shotMode) update(game, dt);
-    drawGame(ctx, game);
-  }
+// --- the loop ---
+let lastT = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
+  lastT = t;
+  update(dt);
+  drawGame(ctx, game);
+  drawHud(ctx, game);
   requestAnimationFrame(frame);
 }
 
-boot();
+function update(dt) {
+  if (game.state === 'title') { game.time += dt; return; }
+  if (game.state === 'won' || game.state === 'lost') {
+    game.time += dt;
+    game.audio.engine(0, false);
+    return;
+  }
+  // Driving.
+  game.time += dt;
+  game.stormElapsed += dt;
+  if (game.stormElapsed >= CFG.STORM_SECONDS) {
+    endGame(game, 'lost', 'The dust storm swallowed the sector.');
+    return;
+  }
+  updateRover(game, readInput(), dt);
+  updateScan(game, dt);
+  updateDrill(game, dt);
+  updateDevils(game, dt);
+  updateParticles(game, dt);
+  for (const s of game.world.sites) s.flash = Math.max(0, s.flash - dt);
+  if (game.banner) {
+    game.banner.t -= dt;
+    if (game.banner.t <= 0) game.banner = null;
+  }
+  game.shake = Math.max(0, game.shake - dt * 22);
+  game.audio.engine(game.rover.speed, true);
+  // Win check: all contracts done + docked at base.
+  if (missionsComplete(game) && game.rover.docked) winGame(game);
+}
+
+function updateDevils(game, dt) {
+  for (const d of game.world.devils) {
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    // Slow wander + bounce off the map edges.
+    d.vx += Math.sin(game.time * 0.4 + d.phase) * 6 * dt;
+    d.vy += Math.cos(game.time * 0.3 + d.phase) * 6 * dt;
+    const sp = Math.hypot(d.vx, d.vy) || 1;
+    d.vx = d.vx / sp * CFG.DEVIL_SPEED;
+    d.vy = d.vy / sp * CFG.DEVIL_SPEED;
+    if (d.x < 30 || d.x > CFG.MAP_W - 30) d.vx *= -1;
+    if (d.y < 30 || d.y > CFG.MAP_H - 30) d.vy *= -1;
+    d.x = Math.max(30, Math.min(CFG.MAP_W - 30, d.x));
+    d.y = Math.max(30, Math.min(CFG.MAP_H - 30, d.y));
+  }
+}
+
+function updateParticles(game, dt) {
+  for (let i = game.particles.length - 1; i >= 0; i--) {
+    const p = game.particles[i];
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.life <= 0) game.particles.splice(i, 1);
+  }
+}
+
+// --- deterministic screenshot states (?shot=1..4) ---
+function applyShot(n) {
+  const g = game;
+  if (n === 1) {
+    // COVER: title banner up, rover at base, full map revealed, console alive.
+    g.state = 'driving';
+    g.time = 42; g.stormElapsed = 42;
+    for (const s of g.world.sites) s.revealed = true;
+    const ridge = g.world.sites.filter(function (s) { return s.kind === 'ridge'; });
+    ridge[0].surveyed = true; ridge[1].surveyed = true; ridge[2].surveyed = true;
+    g.surveyedCount = 3;
+    g.credits = 120;
+    g.rover.cargo = [
+      { type: 'ice', value: 60, site: 'FROST HOLLOW' },
+      { type: 'rock', value: 25, site: 'COPPER SPINE' },
+    ];
+    g.rover.battery = 92; g.rover.hull = 100;
+    g.banner = { text: 'SURVEYED: EMBER MESA', t: 99 };
+    logAdd(g, 'Surveyed EMBER MESA +15 cr.', 'find');
+    logAdd(g, 'Sample secured: FROST HOLLOW (ICE, worth 60 cr at base).', 'find');
+    logAdd(g, 'Revealed: RUSTFALL RIDGE (RIDGE).', 'find');
+    return;
+  }
+  if (n === 2) {
+    // MID-DRIVE: rover rolling with dust trail, scan pulse expanding.
+    g.state = 'driving';
+    g.time = 128; g.stormElapsed = 128;
+    for (const s of g.world.sites) s.revealed = true;
+    g.world.sites.filter(function (s) { return s.kind === 'ridge'; }).slice(0, 4)
+      .forEach(function (s) { s.surveyed = true; });
+    g.surveyedCount = 4;
+    g.credits = 145;
+    g.rover.x = 620; g.rover.y = 300; g.rover.heading = 0.15;
+    g.rover.vx = 120; g.rover.vy = 18; g.rover.speed = 121;
+    g.rover.battery = 61; g.rover.hull = 88;
+    g.scan.pulse = { r: 150, max: scanMax(g) };
+    for (let i = 0; i < 14; i++) {
+      g.particles.push({
+        kind: 'dust', x: 620 - i * 9, y: 300 - i * 1.4 + (i % 3) * 4 - 4,
+        vx: -20, vy: 0, life: 0.9 - i * 0.05, max: 0.9, size: 5 + (i % 4),
+      });
+    }
+    logAdd(g, 'Surveyed VERMILION BUTTE +15 cr.', 'find');
+    logAdd(g, 'Surveyed OCHRE CREST +15 cr.', 'find');
+    logAdd(g, 'Scan complete — nothing new in range.', 'info');
+    return;
+  }
+  if (n === 3) {
+    // THE DRILL: rover drilling an ice sample, dust burst, devil nearby.
+    g.state = 'driving';
+    g.time = 186; g.stormElapsed = 186;
+    for (const s of g.world.sites) s.revealed = true;
+    g.world.sites.filter(function (s) { return s.kind === 'ridge'; }).slice(0, 5)
+      .forEach(function (s) { s.surveyed = true; });
+    g.surveyedCount = 5;
+    g.depositedIce = 2; g.depositedCount = 3;
+    g.credits = 210;
+    const ice = g.world.sites.find(function (s) { return s.id === 'ice2'; });
+    g.rover.x = ice.x + 30; g.rover.y = ice.y + 12;
+    g.rover.vx = 0; g.rover.vy = 0; g.rover.speed = 0; g.rover.heading = -2.6;
+    g.rover.drilling = { site: ice, t: 1.2, dur: 2.0 };
+    g.rover.battery = 54; g.rover.hull = 76;
+    g.rover.cargo = [
+      { type: 'ice', value: 60, site: 'FROST HOLLOW' },
+      { type: 'ice', value: 60, site: 'PALE BASIN' },
+      { type: 'rock', value: 25, site: 'COPPER SPINE' },
+    ];
+    g.world.devils[0].x = 900; g.world.devils[0].y = 300;
+    for (let i = 0; i < 12; i++) {
+      g.particles.push({
+        kind: 'dust', x: g.rover.x + 20 + (i % 4) * 8 - 12, y: g.rover.y + 10 + (i % 3) * 6 - 6,
+        vx: (i % 5) * 8 - 16, vy: -14 - (i % 4) * 6,
+        life: 0.7, max: 0.7, size: 5 + (i % 4),
+      });
+    }
+    g.banner = { text: 'DRILLING — GLACIER CUT', t: 99 };
+    logAdd(g, 'Drilling GLACIER CUT...', 'info');
+    logAdd(g, 'Deposited 3 samples +145 cr (2 ice).', 'find');
+    logAdd(g, 'Hull hit — dust devil (-5).', 'bad');
+    return;
+  }
+  if (n === 4) {
+    // THE WIN: all 3 contracts done, rover docked at base, final score.
+    g.state = 'driving';
+    g.time = 212; g.stormElapsed = 212;
+    for (const s of g.world.sites) { s.revealed = true; if (s.kind !== 'base') s.surveyed = true; }
+    g.surveyedCount = 11;
+    g.depositedIce = 4; g.depositedCount = 7;
+    g.missions = { ridge: true, ice: true, probe: true, allDone: true };
+    g.probeUplink = true;
+    g.credits = 480;
+    g.rover.x = g.world.sites[0].x + 40; g.rover.y = g.world.sites[0].y + 10;
+    g.rover.vx = 0; g.rover.vy = 0; g.rover.speed = 0;
+    g.rover.battery = 63; g.rover.hull = 91; g.rover.docked = true;
+    g.rover.upgrades = { battery: true, hull: false, scanner: true, drill: true };
+    logAdd(g, 'CONTRACT COMPLETE: RIDGE MAP — all 6 ridge sites surveyed.', 'find');
+    logAdd(g, 'CONTRACT COMPLETE: ICE HAUL — 4 ice samples delivered.', 'find');
+    logAdd(g, 'PROBE K-7 RECOVERED — PROBE UPLINK: every site revealed!', 'find');
+    logAdd(g, 'ALL CONTRACTS COMPLETE — return to HOME BASE and dock to win!', 'find');
+    winGame(g);
+    return;
+  }
+}
+
+// --- debug hook: play-tests and screenshots drive the game through this ---
+window.__RUSTFALL__ = {
+  get game() { return game; },
+  update: update,
+  drawGame: function () { drawGame(ctx, game); drawHud(ctx, game); },
+  applyShot: applyShot,
+  startGame: startGame,
+  restartGame: restartGame,
+  driveTo: function (x, y) { game.rover.waypoint = { x: x, y: y }; },
+  teleport: function (x, y) {
+    game.rover.x = x; game.rover.y = y;
+    game.rover.vx = 0; game.rover.vy = 0; game.rover.speed = 0;
+    game.rover.waypoint = null;
+  },
+  scanNow: function () { fireScan(game); },
+  drillNow: function () { tryDrill(game); },
+  buy: function (i) { return buyUpgrade(game, i); },
+};
+
+// Boot: read ?shot=N, then run the loop.
+const shotParam = new URLSearchParams(location.search).get('shot');
+if (shotParam) {
+  game.audio.muted = true;
+  startGame();
+  applyShot(parseInt(shotParam, 10) || 1);
+  // Freeze the frame: render once, no rAF drift, so the shot is reproducible.
+  drawGame(ctx, game);
+  drawHud(ctx, game);
+} else {
+  requestAnimationFrame(frame);
+}

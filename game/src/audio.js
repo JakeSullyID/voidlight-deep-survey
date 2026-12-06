@@ -1,133 +1,74 @@
-// VOIDLIGHT — Deep Survey
-// audio.js — one job: synthesized WebAudio.
-// Every sound is an oscillator shaped in code: thrust hum, scan ping,
-// discovery chime, storm alarm, win and lose stingers. No audio files,
-// no network, and everything no-ops silently until the first user gesture
-// creates the audio context (browsers require it).
+// RUSTFALL — synthesized sound, WebAudio only, zero audio files.
+// One clear job: engine hum, scan ping, drill buzz, chimes, thuds, jingles.
 
-const AudioEngine = {
-  ctx: null,
-  muted: false,
-  humOsc: null,
-  humGain: null,
-
-  ensure() {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        try {
-          this.ctx.resume();
-        } catch (e) {
-          /* audio is decoration, never a crash */
-        }
-      }
-      return;
-    }
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC();
-    } catch (e) {
-      this.ctx = null;
-    }
-  },
-
-  toggleMute() {
-    this.muted = !this.muted;
-    if (this.humGain) this.humGain.gain.value = 0;
-    return this.muted;
-  },
-
-  // A low sawtooth hum that follows thrusting: on while burning, off otherwise.
-  setThrust(on) {
-    if (this.muted) on = false;
-    if (!this.ctx) return;
-    try {
-      if (on && !this.humOsc) {
-        this.humOsc = this.ctx.createOscillator();
-        this.humOsc.type = 'sawtooth';
-        this.humOsc.frequency.value = 52;
-        const filter = this.ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 320;
-        this.humGain = this.ctx.createGain();
-        this.humGain.gain.value = 0.045;
-        this.humOsc.connect(filter);
-        filter.connect(this.humGain);
-        this.humGain.connect(this.ctx.destination);
-        this.humOsc.start();
-      } else if (!on && this.humOsc) {
-        try {
-          this.humOsc.stop();
-        } catch (e) {
-          /* already stopped */
-        }
-        this.humOsc = null;
-        this.humGain = null;
-      }
-    } catch (e) {
-      this.humOsc = null;
-      this.humGain = null;
-    }
-  },
-
-  // One short tone, shaped with an exponential decay.
-  tone(freq, seconds, type, volume, when) {
-    if (!this.ctx || this.muted) return;
-    try {
-      const t0 = this.ctx.currentTime + (when || 0);
-      const osc = this.ctx.createOscillator();
-      osc.type = type || 'sine';
-      osc.frequency.setValueAtTime(freq, t0);
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(volume || 0.12, t0);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + seconds);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + seconds + 0.05);
-    } catch (e) {
-      /* audio is decoration, never a crash */
-    }
-  },
-
-  // The scan answers: a bright ping that falls away.
-  ping() {
-    this.ensure();
-    this.tone(880, 0.5, 'sine', 0.14);
-    this.tone(440, 0.7, 'sine', 0.07, 0.08);
-  },
-
-  // A waypoint is set: one short confirming blip.
-  waypoint() {
-    this.ensure();
-    this.tone(660, 0.18, 'sine', 0.09);
-  },
-
-  // A discovery lands: a four-note chime, rising.
-  chime() {
-    this.ensure();
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((f, i) => this.tone(f, 0.6, 'triangle', 0.12, i * 0.09));
-  },
-
-  // The storm is close: two low warning pulses.
-  alarm() {
-    this.ensure();
-    this.tone(196, 0.35, 'square', 0.06);
-    this.tone(196, 0.35, 'square', 0.06, 0.4);
-  },
-
-  // Survey complete: a short rising fanfare.
-  winJingle() {
-    this.ensure();
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-    notes.forEach((f, i) => this.tone(f, 0.7, 'triangle', 0.11, i * 0.1));
-  },
-
-  // Run over: a low falling line.
-  loseJingle() {
-    this.ensure();
-    const notes = [392, 311.13, 233.08];
-    notes.forEach((f, i) => this.tone(f, 0.8, 'sine', 0.1, i * 0.18));
-  },
-};
+function createAudio() {
+  const a = {
+    ctx: null, muted: false, engineOsc: null, engineGain: null, drillOsc: null,
+    init: function () {
+      if (a.ctx) { if (a.ctx.state === 'suspended') a.ctx.resume(); return; }
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        a.ctx = new AC();
+        a.engineOsc = a.ctx.createOscillator();
+        a.engineOsc.type = 'sawtooth';
+        a.engineOsc.frequency.value = 42;
+        a.engineGain = a.ctx.createGain();
+        a.engineGain.gain.value = 0;
+        const filt = a.ctx.createBiquadFilter();
+        filt.type = 'lowpass'; filt.frequency.value = 220;
+        a.engineOsc.connect(filt);
+        filt.connect(a.engineGain);
+        a.engineGain.connect(a.ctx.destination);
+        a.engineOsc.start();
+      } catch (e) { a.ctx = null; }
+    },
+    setMuted: function (m) { a.muted = m; if (a.engineGain) a.engineGain.gain.value = 0; },
+    // Engine hum follows rover speed; silent on title/end screens.
+    engine: function (speed, driving) {
+      if (!a.ctx || a.muted || !a.engineOsc) return;
+      const target = driving ? 0.02 + Math.min(0.05, speed * 0.00035) : 0;
+      a.engineGain.gain.setTargetAtTime(target, a.ctx.currentTime, 0.1);
+      a.engineOsc.frequency.setTargetAtTime(42 + speed * 0.35, a.ctx.currentTime, 0.1);
+    },
+    tone: function (freq, dur, type, vol, when) {
+      if (!a.ctx || a.muted) return;
+      const t0 = a.ctx.currentTime + (when || 0);
+      const o = a.ctx.createOscillator();
+      const g = a.ctx.createGain();
+      o.type = type || 'sine';
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(vol || 0.12, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.connect(g); g.connect(a.ctx.destination);
+      o.start(t0); o.stop(t0 + dur + 0.02);
+    },
+    ping: function () { a.tone(880, 0.5, 'sine', 0.14); a.tone(1320, 0.4, 'sine', 0.07, 0.06); },
+    chime: function () { a.tone(660, 0.25, 'sine', 0.12); a.tone(990, 0.35, 'sine', 0.12, 0.09); },
+    thud: function () { a.tone(70, 0.22, 'sine', 0.2); a.tone(50, 0.3, 'triangle', 0.14, 0.02); },
+    dock: function () { a.tone(520, 0.2, 'sine', 0.1); a.tone(780, 0.3, 'sine', 0.1, 0.1); },
+    deposit: function () { a.tone(740, 0.15, 'sine', 0.12); a.tone(1108, 0.3, 'sine', 0.12, 0.08); },
+    drillStart: function () {
+      if (!a.ctx || a.muted) return;
+      try {
+        a.drillOsc = a.ctx.createOscillator();
+        a.drillOsc.type = 'square';
+        a.drillOsc.frequency.value = 95;
+        const g = a.ctx.createGain();
+        g.gain.value = 0.05;
+        a.drillOsc.connect(g); g.connect(a.ctx.destination);
+        a.drillOsc.start();
+        a.drillGain = g;
+      } catch (e) { a.drillOsc = null; }
+    },
+    drillStop: function () {
+      if (a.drillOsc) { try { a.drillOsc.stop(); } catch (e) {} a.drillOsc = null; }
+    },
+    win: function () {
+      [523, 659, 784, 1047].forEach(function (f, i) { a.tone(f, 0.4, 'sine', 0.14, i * 0.13); });
+    },
+    lose: function () {
+      [330, 262, 196].forEach(function (f, i) { a.tone(f, 0.5, 'triangle', 0.14, i * 0.18); });
+    },
+  };
+  return a;
+}
