@@ -1,96 +1,77 @@
-# VOIDLIGHT — Deep Survey
+# RUSTFALL — Ridge Expedition
 
-[![make.fun](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
-[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/JakeSullyID/voidlight-deep-survey/rank.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
-[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/JakeSullyID/voidlight-deep-survey/reward.svg)](https://make.fun/c/best-space-exploration-game-20261204-1200)
+[![RUSTFALL](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+[![Rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/JakeSullyID/voidlight-deep-survey/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+[![Reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/JakeSullyID/voidlight-deep-survey/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
 
-An original 2D top-down space exploration game, entered in the
-[best space exploration game bounty](https://make.fun/c/best-space-exploration-game-20261204-1200)
-on make.fun. You are the survey ship VOIDLIGHT, mapping a procedurally
-generated sector before a solar storm arrives.
+A 2D rover surface-expedition game for the
+[best space exploration game bounty](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+($175, 50 paid). Built fresh for v3 — a new game, not a reskin: rust-red
+canyon planet KESTREL-4, a 6-wheel survey rover, and a 300-second dust storm
+bearing down on the sector.
 
-## How to play
+## The game
 
-- **Survey 8 targets, then reach the jump gate.** Scanning reveals a site's
-  true kind; a close scan surveys it, banks credits, and writes the discovery
-  to the log.
-- **Fuel is the route decision.** Every thrust burns fuel. Refuel by docking
-  slow at ORPHEUS STATION or your home dock — or skim GOLIATH the gas giant,
-  slowly, while the storm hurries.
-- **The storm is the clock.** A solar storm sweeps the sector on a 5-minute
-  countdown. Finish the survey and reach the gate before it arrives.
-- **Discoveries change the plan.** Artifacts grant abilities: the Ancient
-  Beacon reveals every site, the Jump Core extends scan reach and speed,
-  the Fuel Scoop doubles gas-giant scooping.
-- **Lose** by running dry and adrift, or by letting the storm arrive first.
+Drive the rover across the canyon floor, survey 6 ridge sites, drill ice
+samples and haul them back to HOME BASE, and recover the lost probe K-7.
+Complete all 3 mission contracts, then dock at base to win — before the
+dust-storm front swallows the sector.
+
+New in v3 (v2 had none of these):
+
+- **HULL damage** — rocks hurt at speed, dust devils shove and damage;
+  repair at base for credits. Hull 0 = wrecked.
+- **SAMPLES / cargo haul-back** — drill a sample (E), carry it home;
+  samples are worth nothing until deposited at base.
+- **UPGRADES at base** (keys 1–4 while docked) — Big Battery, Reinforced
+  Hull, Long-Range Scanner, Turbo Drill.
+- **3 mission contracts with checkmarks** — Ridge Map, Ice Haul, Lost Probe
+  (recovering K-7 reveals every site at once).
+
+Battery is the route decision: driving, climbing slopes, rough ground,
+scanning and drilling all drain it. Recharge docked at base; a slow solar
+trickle helps in daylight. Battery 0, barely moving, nowhere to recharge =
+stranded.
 
 ## Controls
 
-| Input | Does |
-| --- | --- |
-| WASD / arrow keys | Thrust (burns fuel, ship drifts with inertia) |
-| SPACE | Scan pulse — reveals sites, surveys the nearest in range |
-| Mouse click on a site | Inspect it in the HUD |
-| Mouse click on empty space | Set a waypoint — the ship steers there |
-| ENTER | Launch from the title screen |
-| R | Fly again after a win or a loss |
-| M | Mute / unmute |
-
-## Scoring
-
-Final score when you reach the gate: **100 per surveyed site + survey
-credits + 2 per fuel left + 1 per second of storm left.** A fast, thrifty
-survey beats a slow, wasteful one.
+- **WASD / Arrows** — drive (inertia + drift, suspension bob)
+- **Space** — scan pulse (reveals sites, surveys the nearest in range)
+- **E** — drill / collect at a site (rover must be near-still)
+- **Mouse click** — inspect a site, or set a waypoint on empty ground
+- **1–4** — buy upgrades while docked at base
+- **Enter** — start · **R** — restart after win/lose · **M** — mute
 
 ## Run it
 
-No build step, no dependencies, no network. All art is drawn in code on a
-canvas and all sound is synthesized with WebAudio.
-
 ```sh
 node serve.ts
-# open http://localhost:8080 in a desktop browser
+# open http://localhost:8080
 ```
 
-Deterministic screenshot states (real renders of the game's own code, seeded):
+Plain static files under `game/` — no build step, no network, no external
+files. All art is drawn in code, all sound is synthesized with WebAudio.
+Screenshots are deterministic renders of the game's own code via
+`?shot=1..4`.
 
-- `http://localhost:8080/?shot=1` — title over the full star map, ship at home
-- `http://localhost:8080/?shot=2` — mid-flight, thrusting, scan pulse expanding
-- `http://localhost:8080/?shot=3` — the artifact discovery moment
-- `http://localhost:8080/?shot=4` — survey complete, jump gate reached, final score
+## Files
 
-## Source layout
-
-One clear job per file, named for what it does:
-
-```
-game/
-  index.html        the page: canvas + HUD shell, loads the scripts
-  src/
-    config.js       tuning constants (fuel burn, storm timer, site counts)
-    random.js       seeded RNG — deterministic sectors + screenshot states
-    world.js        sector generation (sites, types, positions, storm front)
-    ship.js         ship physics (thrust, drift, fuel burn, docking)
-    scan.js         scan pulse, site reveal, discovery resolution
-    log.js          discovery log (entries, timestamps, rendering)
-    hud.js          HUD (fuel gauge, credits, timer, log panel, artifacts)
-    render.js       canvas drawing (starfield, planets, ship, particles)
-    audio.js        synthesized WebAudio (thrust hum, scan ping, chime)
-    main.js         game loop, state machine, input, ?shot= states
-main.ts             hand-in program: copies game/ + screenshots/ to /output,
-                    writes /output/dossier.json via vendor/makefun-game.ts
-vendor/
-  makefun-game.ts   the kit's copy, unchanged
-```
-
-## Hand in
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
-Runs twice byte-identical. Screenshots live in `screenshots/` (1280×720).
+- `game/index.html` — the page, loads the scripts, 1280×720 canvas
+- `game/src/config.js` — every tuning number
+- `game/src/random.js` — seeded RNG (same seed, same sector every run)
+- `game/src/world.js` — terrain, ridge bands, rock fields, sites, devils
+- `game/src/rover.js` — rover physics, battery, hull, cargo, docking
+- `game/src/scan.js` — scan pulse, survey, drill, deposit, missions
+- `game/src/log.js` — expedition log with T+ timestamps
+- `game/src/hud.js` — the rover console bar (battery/hull/credits/cargo/
+  missions/minimap/log)
+- `game/src/render.js` — canvas drawing (terrain, rover, dust, storm wall)
+- `game/src/audio.js` — synthesized WebAudio sounds
+- `game/src/main.js` — loop, state machine, input, `?shot=` states,
+  `window.__RUSTFALL__` debug hook
+- `main.ts` — hands the game in: copies `game/` + `screenshots/` to the
+  output dir and writes `dossier.json` via `vendor/makefun-game.ts`
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see `LICENSE`.
